@@ -207,7 +207,9 @@ def po_imdb(imdb):
     naziv = tmdb.get("Name") or f["Name"]
     if uprosti(naziv) == uprosti(f["Name"]):
         naziv = f["Name"]
-    return {"naziv": naziv, "godina": f.get("ProductionYear"), "imdb": imdb,
+    # Drugi izvor za strane filmove cesto daje godinu americke premijere, zato TMDB ima prednost.
+    godine = [x["ProductionYear"] for x in (tmdb, f) if x.get("ProductionYear")]
+    return {"naziv": naziv, "godina": godine[0] if godine else None, "godine": godine, "imdb": imdb,
             "tmdb": (tmdb.get("ProviderIds") or {}).get("Tmdb"), "opis": tmdb.get("Overview") or f.get("Overview") or ""}
 
 
@@ -240,7 +242,7 @@ def prepoznaj(ime, nikad_ne_pitaj, uvek_pitaj):
         kandidati, siguran = [po_imdb(m[0])], True
     else:
         svi = nadji_kandidate(naziv, god)
-        tacni = [f for f in svi if god and f["godina"] == god and uprosti(f["naziv"]) == uprosti(naziv)]
+        tacni = [f for f in svi if god in f["godine"] and uprosti(f["naziv"]) == uprosti(naziv)]
         kandidati = (tacni + [f for f in svi if f not in tacni])[:6]
         # Dva filma istog naziva iz iste godine nisu siguran pogodak.
         siguran = len(tacni) == 1
