@@ -8,7 +8,7 @@
   filmovi-nfo --ponovo        napravi ponovo i tamo gde NFO vec postoji
   filmovi-nfo --probno        samo prikazi, nista ne upisuj
   filmovi-nfo --uskladi       posle prebacivanja u biblioteku i skeniranja:
-                              upisi opis i tagove i u Jellyfin bazu i zakljucaj ih
+                              upisi naziv, opis i tagove i u Jellyfin bazu i zakljucaj ih
   filmovi-nfo --podesi        ponovo unesi adresu servera, API kljuc i biblioteku
 """
 import argparse, collections, getpass, gzip, json, os, re, shutil, subprocess, sys, tempfile, time
@@ -188,7 +188,7 @@ def uprosti(t):
 
 
 def pretrazi(naziv=None, god=None, imdb=None):
-    info = {"Name": naziv or "x"}
+    info = {"Name": naziv or "x", "MetadataLanguage": "en"}
     if god:
         info["Year"] = god
     if imdb:
@@ -203,7 +203,11 @@ def po_imdb(imdb):
     if not f:
         raise Greska(f"nema filma sa ID-jem {imdb}")
     tmdb = next((x for x in r if (x.get("ProviderIds") or {}).get("Tmdb")), {})
-    return {"naziv": f["Name"], "godina": f.get("ProductionYear"), "imdb": imdb,
+    # Engleski naziv daje TMDB; ako se razlikuje samo po velikim slovima (IT / It), lepsi je sa IMDb-a.
+    naziv = tmdb.get("Name") or f["Name"]
+    if uprosti(naziv) == uprosti(f["Name"]):
+        naziv = f["Name"]
+    return {"naziv": naziv, "godina": f.get("ProductionYear"), "imdb": imdb,
             "tmdb": (tmdb.get("ProviderIds") or {}).get("Tmdb"), "opis": tmdb.get("Overview") or f.get("Overview") or ""}
 
 
@@ -360,7 +364,7 @@ def pitaj_claude(film, tagovi):
 # ---------- upis ----------
 def napravi_nfo(film, opis, tagovi):
     k = ET.Element("movie")
-    for ime, v in (("plot", opis), ("lockdata", "false"), ("lockedfields", "Overview|Tags"),
+    for ime, v in (("plot", opis), ("lockdata", "false"), ("lockedfields", "Name|Overview|Tags"),
                    ("title", film["naziv"]), ("year", film["godina"]),
                    ("imdbid", film["imdb"]), ("tmdbid", film["tmdb"])):
         if v:
@@ -480,14 +484,14 @@ def uskladi(a):
             continue
         for i in isti:
             s = api(f"/Items/{i['Id']}?userId={uid}")
-            s.update(Overview=z["opis"], Tags=z["tagovi"],
-                     LockedFields=sorted(set(s.get("LockedFields") or []) | {"Overview", "Tags"}))
+            s.update(Name=z["naziv"], Overview=z["opis"], Tags=z["tagovi"],
+                     LockedFields=sorted(set(s.get("LockedFields") or []) | {"Name", "Overview", "Tags"}))
             if a.probno:
                 print(f"- {z['naziv']}: bio bi uskladjen")
                 continue
             api(f"/Items/{i['Id']}", s)
             n = api(f"/Items/{i['Id']}?userId={uid}")
-            if sorted(n["Tags"]) == sorted(z["tagovi"]) and n["Overview"].replace("\r\n", "\n") == z["opis"]:
+            if n["Name"] == z["naziv"] and sorted(n["Tags"]) == sorted(z["tagovi"]) and n["Overview"].replace("\r\n", "\n") == z["opis"]:
                 print(f"+ {z['naziv']}: uskladjeno i zakljucano")
                 # Zavrseno: kasnije rucne izmene u Jellyfinu se vise ne diraju.
                 if os.path.exists(p):

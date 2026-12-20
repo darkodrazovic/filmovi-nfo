@@ -1,6 +1,6 @@
 # filmovi-nfo
 
-Za nove filmove u `~/Downloads` pravi `movie.nfo` za Jellyfin: opis na srpskom (ćirilica, bez spojlera), veličinu fajla i tagove koje već koristiš u svojoj biblioteci.
+Za nove filmove u `~/Downloads` pravi `movie.nfo` za Jellyfin: engleski naziv filma, opis na srpskom (ćirilica, bez spojlera), veličinu fajla i tagove koje već koristiš u svojoj biblioteci.
 
 ## Instalacija
 
@@ -25,7 +25,7 @@ Podešavanja se čuvaju u `~/.config/filmovi-nfo/config.json`, van ovog repozito
 
 1. `filmovi-nfo` (pita samo kad nije siguran koji je film)
 2. Prebaci film zajedno sa NFO fajlom u biblioteku i pokreni **Scan library**
-3. `filmovi-nfo --uskladi` upisuje opis i tagove u Jellyfin i zaključava ih
+3. `filmovi-nfo --uskladi` upisuje naziv, opis i tagove u Jellyfin i zaključava ih
 
 | Opcija | Šta radi |
 |---|---|
