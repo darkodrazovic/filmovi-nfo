@@ -23,7 +23,7 @@ Podešavanja se čuvaju u `~/.config/filmovi-nfo/config.json`, van ovog repozito
 
 ## Korišćenje
 
-1. `filmovi-nfo` i potvrdi svaki film (prikazan je IMDb link)
+1. `filmovi-nfo` (pita samo kad nije siguran koji je film)
 2. Prebaci film zajedno sa NFO fajlom u biblioteku i pokreni **Scan library**
 3. `filmovi-nfo --uskladi` upisuje opis i tagove u Jellyfin i zaključava ih
 
@@ -31,7 +31,8 @@ Podešavanja se čuvaju u `~/.config/filmovi-nfo/config.json`, van ovog repozito
 |---|---|
 | `PUTANJA` | drugi folder ili jedan film |
 | `--probno` | samo prikaži, ništa ne upisuj |
-| `--da` | bez pitanja, nesigurne filmove preskoči |
+| `--da` | nikad ne pitaj, nesigurne filmove preskoči |
+| `--pitaj` | traži potvrdu za svaki film |
 | `--ponovo` | napravi nov NFO i tamo gde već postoji |
 
 ## Napomene

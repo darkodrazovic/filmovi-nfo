@@ -1,9 +1,10 @@
 #!/usr/bin/python3 -I
 """filmovi-nfo - pravi NFO (srpski opis + tagovi) za nove filmove u ~/Downloads.
 
-  filmovi-nfo                 obradi sve filmove u ~/Downloads (pita za potvrdu)
+  filmovi-nfo                 obradi sve filmove u ~/Downloads (pita samo kad nije siguran)
   filmovi-nfo PUTANJA         obradi drugi folder ili jedan film
-  filmovi-nfo --da            bez pitanja; nesigurne filmove preskace
+  filmovi-nfo --da            nikad ne pita; nesigurne filmove preskace
+  filmovi-nfo --pitaj         trazi potvrdu za svaki film
   filmovi-nfo --ponovo        napravi ponovo i tamo gde NFO vec postoji
   filmovi-nfo --probno        samo prikazi, nista ne upisuj
   filmovi-nfo --uskladi       posle prebacivanja u biblioteku i skeniranja:
@@ -13,6 +14,7 @@
 import argparse, collections, getpass, gzip, json, os, re, shutil, subprocess, sys, tempfile, time
 import urllib.error, urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 
 PODESAVANJA = os.path.expanduser("~/.config/filmovi-nfo/config.json")
 P = {}  # server, kljuc, biblioteka; puni se iz PODESAVANJA
@@ -196,7 +198,8 @@ def pretrazi(naziv=None, god=None, imdb=None):
 
 def po_imdb(imdb):
     r = pretrazi(imdb=imdb)
-    f = next((x for x in r if (x.get("ProviderIds") or {}).get("Imdb") == imdb), None)
+    # Najnovije filmove ponekad zna samo TMDB.
+    f = next((x for x in r if (x.get("ProviderIds") or {}).get("Imdb") == imdb), r[0] if r else None)
     if not f:
         raise Greska(f"nema filma sa ID-jem {imdb}")
     tmdb = next((x for x in r if (x.get("ProviderIds") or {}).get("Tmdb")), {})
@@ -204,29 +207,50 @@ def po_imdb(imdb):
             "tmdb": (tmdb.get("ProviderIds") or {}).get("Tmdb"), "opis": tmdb.get("Overview") or f.get("Overview") or ""}
 
 
-def prepoznaj(ime, pitaj):
+def imdb_iz_tmdb(tmdb):
+    r = api("/Items/RemoteSearch/Movie", {"SearchInfo": {"Name": "x", "ProviderIds": {"Tmdb": tmdb}},
+                                          "IncludeDisabledProviders": True}) or []
+    return next((x["ProviderIds"]["Imdb"] for x in r if (x.get("ProviderIds") or {}).get("Imdb")), None)
+
+
+def po_imdb_ili_nista(imdb):
+    try:
+        return po_imdb(imdb)
+    except (Greska, OSError):
+        return None
+
+
+def nadji_kandidate(naziv, god):
+    """Spaja rezultate oba izvora. TMDB u pretrazi ne daje IMDb ID, pa se on trazi posebno."""
+    idjevi = [x.get("ProviderIds") or {} for x in pretrazi(naziv, god)]
+    tmdb = [i["Tmdb"] for i in idjevi if i.get("Tmdb") and not i.get("Imdb")][:5]
+    with ThreadPoolExecutor(4) as e:
+        svi = list(e.map(imdb_iz_tmdb, tmdb)) + [i["Imdb"] for i in idjevi if i.get("Imdb")][:5]
+        return [f for f in e.map(po_imdb_ili_nista, dict.fromkeys(x for x in svi if x)) if f]
+
+
+def prepoznaj(ime, nikad_ne_pitaj, uvek_pitaj):
     m = re.search(r"tt\d{7,9}", ime)
     naziv, god = naziv_i_godina(ime)
     if m:
-        kandidati, siguran = [m[0]], True
+        kandidati, siguran = [po_imdb(m[0])], True
     else:
-        r = [x for x in pretrazi(naziv, god) if (x.get("ProviderIds") or {}).get("Imdb")]
-        tacni = [x for x in r if uprosti(x["Name"]) == uprosti(naziv) and god and x.get("ProductionYear") == god]
-        redom = tacni + [x for x in r if x not in tacni]
-        kandidati = list(dict.fromkeys(x["ProviderIds"]["Imdb"] for x in redom))[:5]
+        svi = nadji_kandidate(naziv, god)
+        tacni = [f for f in svi if god and f["godina"] == god and uprosti(f["naziv"]) == uprosti(naziv)]
+        kandidati = (tacni + [f for f in svi if f not in tacni])[:6]
         # Dva filma istog naziva iz iste godine nisu siguran pogodak.
-        siguran = len({x["ProviderIds"]["Imdb"] for x in tacni}) == 1
-        opisi = {x["ProviderIds"]["Imdb"]: f"{x['Name']} ({x.get('ProductionYear') or '?'})" for x in redom}
-    if not pitaj:
-        if not siguran:
-            raise Greska("nisam siguran koji je film; pokreni bez --da")
-        return po_imdb(kandidati[0])
-    if m:
-        f = po_imdb(m[0])
-        opisi = {m[0]: f"{f['naziv']} ({f['godina']})"}
+        siguran = len(tacni) == 1
+    if siguran and not uvek_pitaj:
+        f = kandidati[0]
+        print(f"  Prepoznato: {f['naziv']} ({f['godina'] or '?'})  https://www.imdb.com/title/{f['imdb']}/")
+        return f
+    if nikad_ne_pitaj:
+        raise Greska("nisam siguran koji je film; pokreni bez --da")
     print(f"  Procitano iz naziva: {naziv} ({god or 'bez godine'})")
-    for n, k in enumerate(kandidati, 1):
-        print(f"   {n}) {opisi[k]}  https://www.imdb.com/title/{k}/")
+    for n, f in enumerate(kandidati, 1):
+        print(f"   {n}) {f['naziv']} ({f['godina'] or '?'})  https://www.imdb.com/title/{f['imdb']}/")
+    if not kandidati:
+        print("  Nisam nasao nijedan film. Nadji ga na imdb.com i nalepi link ili ID (tt...).")
     while True:
         o = input("  Broj, IMDb ID (tt...), ili p za preskoci" + (" [1]: " if siguran else ": ")).strip()
         if o.lower() == "p":
@@ -240,7 +264,7 @@ def prepoznaj(ime, pitaj):
             except Greska as e:
                 print(f"  {e}")
         elif o.isdigit() and 1 <= int(o) <= len(kandidati):
-            return po_imdb(kandidati[int(o) - 1])
+            return kandidati[int(o) - 1]
 
 
 # ---------- cinjenice ----------
@@ -386,7 +410,7 @@ def obradi(a):
             print("  NFO vec postoji, preskacem (--ponovo za novi).")
             continue
         try:
-            f = prepoznaj(ime, not a.da)
+            f = prepoznaj(ime, a.da, a.pitaj)
         except (Greska, urllib.error.URLError) as e:
             print(f"  ! {e}")
             greske += 1
@@ -477,7 +501,7 @@ def uskladi(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("putanja", nargs="?", default="~/Downloads")
-    for o in ("--da", "--ponovo", "--probno", "--uskladi", "--podesi"):
+    for o in ("--da", "--pitaj", "--ponovo", "--probno", "--uskladi", "--podesi"):
         p.add_argument(o, action="store_true")
     a = p.parse_args()
     try:
